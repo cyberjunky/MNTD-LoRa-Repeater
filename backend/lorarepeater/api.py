@@ -10,6 +10,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -219,14 +220,22 @@ def create_app(cfg: Config, db: Database, mux: GwmpMux, timesync: TimeSync, heli
             "AVG(lsnr) AS snr, GROUP_CONCAT(DISTINCT datr) AS datr, MAX(fcnt) AS fcnt, MAX(ts) AS last_ts "
             f"FROM lorawan_packets WHERE ts >= ? AND direction = 'up' AND {served} "
             "GROUP BY devaddr ORDER BY n DESC", [since, *params])
+        # Rewards come in daily epochs: the oracle raises the lifetime total once a day (about 01:10
+        # UTC), and the log keeps every change. Each change is one epoch's reward, exactly as
+        # published; one covers several days when the box was off. The period total is the sum
+        # of the last whole epochs that cover the requested hours, never a slice of time.
         earned = {}
         for sym in ("HNT", "IOT"):
             rows = await db.fetch("SELECT ts, lifetime FROM helium_rewards WHERE token = ? ORDER BY ts", (sym,))
-            before = [r for r in rows if r["ts"] < since]
-            base = (before[-1] if before else (rows[0] if rows else None))
-            earned[sym] = {"amount": rows[-1]["lifetime"] - base["lifetime"] if base else None,
-                           "since": base["ts"] if base else None,
-                           "history": [r for r in rows if r["ts"] >= since]}
+            epochs = [{"ts": r["ts"], "amount": r["lifetime"] - p["lifetime"], "days": max(1, round((r["ts"] - p["ts"]) / 86400))}
+                      for p, r in pairwise(rows)]
+            recent: list[dict[str, Any]] = []
+            for e in reversed(epochs):
+                if sum(x["days"] for x in recent) >= -(-hours // 24):
+                    break
+                recent.insert(0, e)
+            earned[sym] = {"epochs": epochs, "amount": sum(e["amount"] for e in recent) if recent else None,
+                           "days": sum(e["days"] for e in recent)}
         return {"hours": hours, "offered": offered["n"], "earning": earning["n"],
                 "downlinks": downlinks,
                 "joins": sum(d["mtype"] == "JoinAccept" for d in downlinks),

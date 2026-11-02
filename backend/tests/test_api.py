@@ -1,3 +1,6 @@
+import time
+
+
 async def test_status(client):
     r = await client.get("/api/status")
     assert r.status_code == 200
@@ -45,7 +48,19 @@ async def test_index_serves_gui(client):
 async def test_helium_traffic(client):
     r = (await client.get("/api/helium/traffic?hours=6")).json()
     assert r["offered"] == 0 and r["earning"] == 0 and r["downlinks"] == [] and r["devices"] == []
-    assert r["earned"]["HNT"]["amount"] is None
+    assert r["earned"]["HNT"] == {"epochs": [], "amount": None, "days": 0}
+
+
+async def test_helium_rewards_per_epoch(client):
+    now = time.time()        # four oracle publications; the third came after a missed day
+    for ts, life in ((now - 4 * 86400, 1.0), (now - 3 * 86400, 1.1), (now - 86400, 1.4), (now, 1.5)):
+        await client.db.conn.execute("INSERT INTO helium_rewards (ts, token, lifetime) VALUES (?, 'HNT', ?)", (ts, life))
+    await client.db.conn.commit()
+    r = (await client.get("/api/helium/traffic?hours=24")).json()["earned"]["HNT"]
+    assert [(e["days"], round(e["amount"], 6)) for e in r["epochs"]] == [(1, 0.1), (2, 0.3), (1, 0.1)]
+    assert round(r["amount"], 6) == 0.1 and r["days"] == 1
+    r = (await client.get("/api/helium/traffic?hours=48")).json()["earned"]["HNT"]
+    assert round(r["amount"], 6) == 0.4 and r["days"] == 3     # whole epochs only: the two-day one is not split
 
 
 async def test_helium_uplinks_paged_and_earning(client):

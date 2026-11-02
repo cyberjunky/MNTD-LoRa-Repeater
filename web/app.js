@@ -93,9 +93,10 @@
   /** Time buckets, up to 4 series: stacked bars with hover. data = [{t, a, b}], keys = ["a","b"] */
   function stackedBars(container, data, keys, names, { fmtVal = (v) => v } = {}) {
     if (!data.length) return empty(container);
-    const f = frame(container), col = series();
     const max = niceMax(Math.max(...data.map((d) => keys.reduce((s, k) => s + (d[k] || 0), 0))));
-    yAxis(f, max);
+    const widest = Math.max(...[0, 1, 2, 3, 4].map((i) => String(fmtVal((max * i) / 4)).length));
+    const f = frame(container, { left: Math.max(36, widest * 6.5 + 12) }), col = series();   // room for the longest y label
+    yAxis(f, max, 4, fmtVal);
     const bw = (f.x1 - f.x0) / data.length, gap = Math.min(2, bw * 0.15);
     const sy = (v) => f.y1 - ((f.y1 - f.y0) * v) / max;
     data.forEach((d, i) => {
@@ -630,7 +631,7 @@
   async function refreshHelium() {
     const [s, ups, tr] = await Promise.all([api("/api/helium"), api("/api/lorawan/upstreams"), api(`/api/helium/traffic?hours=${hours()}`), refreshHeliumUplinks()]);
     const he_ = tr.earned?.HNT || {}, eurPrice = s.price?.HNT?.eur;
-    $("#he-traffic-info").textContent = `last ${tr.hours} h · ${(tr.offered || 0).toLocaleString()} uplinks offered, ${(tr.earning || 0).toLocaleString()} from devices Helium served · ${tr.downlinks.length} downlinks requested (${tr.joins} join accepts)${tr.netids.length ? ` · partner NetIDs ${tr.netids.join(", ")}` : ""} · earned ${he_.amount == null ? "–" : `${fmtAmt(he_.amount, 6)} HNT${eurPrice ? ` ≈ € ${fmtAmt(he_.amount * eurPrice, 4)}` : ""}`}${he_.since ? ` since ${fmtTs(he_.since)}` : ""}`;
+    $("#he-traffic-info").textContent = `last ${tr.hours} h · ${(tr.offered || 0).toLocaleString()} uplinks offered, ${(tr.earning || 0).toLocaleString()} from devices Helium served · ${tr.downlinks.length} downlinks requested (${tr.joins} join accepts)${tr.netids.length ? ` · partner NetIDs ${tr.netids.join(", ")}` : ""} · rewards ${he_.amount == null ? "none published yet" : `${fmtAmt(he_.amount, 6)} HNT${eurPrice ? ` ≈ € ${fmtAmt(he_.amount * eurPrice, 4)}` : ""} for the last ${he_.days} reward day${he_.days === 1 ? "" : "s"}`}`;
     table($("#he-downs"), [
       dlCol("lorawan"),
       { h: "Time", f: (r) => fmtTs(r.ts) }, { h: "Type", f: (r) => r.mtype || "" },
@@ -650,6 +651,7 @@
     const gw = s.gateway || {}, h = s.hotspot || {}, r = s.rewards || {}, t = r.tokens || {}, wal = s.wallet || {}, eur = s.price?.HNT?.eur;
     const up = ups.find((u) => u.name === "helium"), live = (status?.gwmp?.upstreams || []).find((u) => u.name === "helium");
     const lastClaim = Math.max(0, ...Object.values(t).flatMap((x) => (x.claims || []).map((c) => c.time || 0)));
+    const epochs = tr.earned?.HNT?.epochs || [], lastEpoch = epochs[epochs.length - 1];
     const errs = Object.entries(s.errors || {});
     note.hidden = !errs.length;
     note.innerHTML = errs.length ? `<h3>Some sources did not answer</h3><p>${errs.map(([k, v]) => `${esc(k)}: ${esc(v)}`).join("<br>")}</p>` : "";
@@ -659,6 +661,7 @@
       tile("Onboarded", h.onboarded ? new Date(h.onboarded).toLocaleDateString() : "–", `${(h.networks || []).join(", ").toUpperCase() || "–"} · data only: Proof-of-Coverage retired (HIP 149)`),
       tile("Asserted location", h.city || "–", `${h.gain_dbi != null ? h.gain_dbi + " dBi" : ""}${h.elevation_m != null ? ` · ${h.elevation_m} m` : ""}`),
       tile("HNT earned", fmtAmt(t.HNT?.lifetime, 4), eur && t.HNT ? `≈ € ${fmtAmt(t.HNT.lifetime * eur)} at € ${fmtAmt(eur, 3)}/HNT` : "lifetime"),
+      tile("Last reward", lastEpoch ? `${fmtAmt(lastEpoch.amount, 6)} HNT` : "–", lastEpoch ? `published ${fmtTs(lastEpoch.ts)}${lastEpoch.days > 1 ? ` for ${lastEpoch.days} days` : ""}${eur ? ` · ≈ € ${fmtAmt(lastEpoch.amount * eur, 4)}` : ""}` : "no publication logged yet"),
       tile("IOT earned", fmtAmt(t.IOT?.lifetime, 0), "lifetime, before HIP-138"),
       tile("Unclaimed", `${fmtAmt(t.HNT?.unclaimed, 4)} HNT`, `${fmtAmt(t.IOT?.unclaimed, 0)} IOT${lastClaim ? ` · last claim ${new Date(lastClaim * 1000).toLocaleDateString()}` : ""}`, (t.HNT?.unclaimed || 0) > 0 ? "warning" : "good"),
       tile("Wallet", wal.balances ? `${fmtAmt(wal.balances.HNT, 3)} HNT` : "–", wal.balances && eur ? `≈ € ${fmtAmt(wal.balances.HNT * eur)} · ${fmtAmt(wal.balances.SOL, 3)} SOL` : ""),
@@ -672,6 +675,7 @@
     const unclaimed = hnt ? [...log.map((r) => ({ t: r.ts, v: r.lifetime - claimedAt(r.ts) })), { t: Date.now() / 1000, v: hnt.unclaimed }] : [];
     $("#he-unclaimed-info").textContent = log.length ? `(earned, not yet claimed · logged since ${new Date(log[0].ts * 1000).toLocaleDateString()})` : "(earned, not yet claimed)";
     lines($("#chart-he-unclaimed"), unclaimed, ["v"], ["HNT"], { fmtVal: (v) => fmtAmt(v, 4), min: 0 });
+    stackedBars($("#chart-he-daily"), epochs.map((e) => ({ t: e.ts, v: e.amount })), ["v"], ["HNT"], { fmtVal: (v) => fmtAmt(v, 6) });
     kvRows($("#he-hotspot"), [
       ["Name", esc(h.name)], ["Hotspot key", h.key ? `<span class="mono">${esc(h.key)}</span>` : undefined],
       ["NFT asset", h.asset_id ? solscan("token", h.asset_id) : undefined],

@@ -133,8 +133,10 @@ configured: everything is discovered from the hotspot key.
 | 8 | Helium entity service, weekly | `GET https://entities.nft.helium.io/v2/hotspots?subnetwork=iot[&cursor=…]`, about 104 pages of 10,000 | every IOT hotspot's key and location; kept: those within 30 km (`helium_nearby` table) plus the network-wide total, drawn on the map (OpenStreetMap tiles via Leaflet); a marker's name and details come from step 2 for that key when clicked |
 
 Derived values: unclaimed = lifetime (oracle) − claimed (recipient account); value = amount ×
-HNT price. IOT rewards ended with HIP-138 (HNT is the only reward token since), so IOT shows
-history only. The official explorer sits behind bot protection and has no stable API; these
+HNT price. Rewards per day: the oracle raises the lifetime total once a day (about 01:10 UTC)
+and every change is logged (`helium_rewards`), so each change is one epoch's reward exactly as
+published; a period's rewards are the sum of whole epochs, never a slice of time. IOT rewards
+ended with HIP-138 (HNT is the only reward token since), so IOT shows history only. The official explorer sits behind bot protection and has no stable API; these
 sources are the same ones the Helium wallet uses.
 
 ### Time (and the GPS that is not there)
